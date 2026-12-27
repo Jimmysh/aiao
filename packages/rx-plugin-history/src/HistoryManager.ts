@@ -1056,7 +1056,7 @@ export class HistoryManager {
     this.refreshPushProgress();
   };
 
-  /** 推送结束，重查重做栈要停在哪儿：成功了可能越过其中几步，失败了放开途中拦住的 */
+  /** 推送结束，或推送的那个标签页离开，重查重做栈要停在哪儿：成功了可能越过其中几步，失败了放开途中拦住的 */
   readonly #recheckRedoStack = () => {
     if (this.redoStack.value.length > 0) this.refreshChildForks();
   };
@@ -1082,10 +1082,14 @@ export class HistoryManager {
    *
    * @remarks
    * 历史列表是变更表的活查询，核心已经重跑，这里不管。
+   *
+   * 重做栈要核对两遍：新写入让它作废；推送也会让它停住——水位线越过了撤销掉的变更，或者推送被拒、退回了远端。
+   * 后一种不是新写入，按「有没有新写入」查不出来。
    */
   readonly #onPeerLeft = (): void => {
     this.#changeLogDirty = true;
     this.#scheduleChangeLogRecount();
+    this.#recheckRedoStack();
     this.#invalidateOutdatedRedoStack().catch((error: unknown) => {
       if (!isAdapterShutdownError(error)) this.#reportStreamError('别的标签页离开之后核对重做栈', error);
     });
