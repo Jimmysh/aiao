@@ -536,6 +536,23 @@ export abstract class AiaoRxAdapterLocalBase extends AiaoRxAdapterBase {
   }
 
   /**
+   * 别的标签页提交到同一个库的内容，本连接从库里读得到吗
+   *
+   * @returns 几个标签页打开的是同一份存储（IndexedDB、OPFS 里的同一个文件，或共用一个 SharedWorker、一个宿主进程）时为
+   *   `true`；每个标签页各有一份数据时为 `false`，内存库就是这样，把整个库读进内存、只拿 IndexedDB 落盘的 PGlite 也是
+   *
+   * @remarks
+   * 别的标签页离开之后要不要重读（{@link PEER_LEFT_EVENT}）看它。读不到的话，对方写的行只在转发来的事件里，
+   * 重读反而把它们从活查询里抹掉。
+   *
+   * 默认 `false`：没有声明的适配器不重读。自己实现的本地适配器，存储是几个标签页共用的就覆写成 `true`，
+   * 否则标签页保存完马上关掉时，别的标签页要等下一次更新才看得到那一行。
+   */
+  get seesPeerCommits(): boolean {
+    return false;
+  }
+
+  /**
    * 装上或卸下捕获运行时（adapter-contract.md §1 的四个挂载点）。
    *
    * @param hook - 接管四个挂载点的运行时；`undefined` 卸载
@@ -1031,15 +1048,17 @@ export abstract class AiaoRxAdapterLocalBase extends AiaoRxAdapterBase {
   /**
    * 应用压缩后的变更到本地实体表
    *
-   * 实现策略（SQLite）：
+   * 实现策略：
    * 1. 将 actions 转换为 SQL 操作
    * 2. 在事务中：
    *    a) 执行 SQL 操作实体表（INSERT/UPDATE/DELETE）
-   *    b) 批量插入 localChanges 到 AiaoRxChange 表（用于历史追踪）
+   *    b) 禁用触发器时，批量插入 localChanges 到 AiaoRxChange 表（用于历史追踪）
    * 3. 发送本地事件通知 UI 更新
    *
    * @param actions - 压缩后的变更操作集合（从远程 pull 来的）
-   * @param localChanges - 需要保存到本地 AiaoRxChange 表的记录（可选）
+   * @param localChanges - 同一笔事务里写进 AiaoRxChange 表的记录（可选），只在禁用触发器时写：触发器开着时它自己会记。值与从仓库读出来的变更一样：
+   *   主键、bigint、二进制是解码后的，加密列是信封。写进去的有类型、实体、主键、分支、表集标记、事务号、远端号和两个补丁；
+   *   远端号是 0（`LOCAL_ONLY_REMOTE_ID`）的不派实体事件：表上的变化已经由 actions 派过
    * @param disableTriggers - 是否禁用触发器（用于 pull 等操作，避免创建 AiaoRxChange）
    */
   abstract mergeChanges(
