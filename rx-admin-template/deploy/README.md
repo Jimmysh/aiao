@@ -77,7 +77,7 @@ compose 项目名 `admin-template-local`：容器、网络与卷都带这个前�
 
 托管平台会给函数注入 `SUPABASE_SERVICE_ROLE_KEY` 与 `SUPABASE_DB_URL`；本地预演照样注入，命令入口从不读取它们（`runtime.spec.ts` 以环境访问记录证明）。
 
-核对命令：`pnpm nx run rx-admin-template:env-check`——扫描当前发布的三端与用户端产物（`check-secrets` 的产物规则，再逐字节搜 `.env.local` 里每个密钥的原值）、函数产物与产品根里不被 git 忽略的全部文件；逐个容器读环境变量，确认密钥只在需要它的服务端容器里（以 `local-up -- --studio` 起栈时 meta、studio 容器同样核对，没带时它们不存在、跳过）、函数的连接串与密钥都来自部署环境、静态站点容器没有任何密钥；三端下发的公开配置只有地址与 anon key；`.env.local` 权限 600、被忽略且未被跟踪。仓库门禁仍是 `pnpm nx run rx-admin-template:secrets-check`。
+核对命令：`pnpm nx run rx-admin-template:env-check`——扫描当前发布的三端与用户端产物（`check-secrets` 的产物规则，再逐字节搜 `.env.local` 里每个密钥的原值），以及函数产物、第 1 步装进数据库的团队 SQL 与产品迁移、产品根里不被 git 忽略的全部文件（这几处按值规则扫，也搜原值）；逐个容器读环境变量，确认密钥只在需要它的服务端容器里（以 `local-up -- --studio` 起栈时 meta、studio 容器同样核对，没带时它们不存在、跳过）、函数的连接串与密钥都来自部署环境、静态站点容器没有任何密钥；三端下发的公开配置只有地址与 anon key；`.env.local` 权限 600、被忽略且未被跟踪。仓库门禁仍是 `pnpm nx run rx-admin-template:secrets-check`。
 
 ## 3. 发布
 
@@ -178,6 +178,7 @@ pnpm nx run rx-admin-template:rollback-local -- --to <发布 ID>    # 回到指�
 | 空库                                    | 没有 `admin_private`，也没有任何平台对象                                                                                                                                                                                                                   | **首次安装**：系统表、日志函数、工具函数与生产权限脚本**同一个事务**，任一份失败整体回滚，库里不留任何平台对象；系统表脚本末尾的整库授权与关掉日志表行级安全的那一段，由同一事务里的生产权限脚本收回。之后全量执行产品迁移                                                                                                                                                                                    |
 | 已按本安装集装好                        | 平台的系统表与日志函数、工具函数齐全，都是这一版，日志表开着行级安全与按分区的读策略，`rx_team` SQL 01～07 齐全；还没有 `admin_private` 时 `public` 里只有平台对象与 `rx_team` SQL 的对象（产品迁移失败留下的库）                                          | **升级**：平台的增量脚本（`production/rx-sync-access-upgrade.sql`）、日志函数、工具函数、重做日志（`production/rx-change-log-rebuild.sql`，做过的库里它什么都不动）与生产权限脚本同一个事务（平台的升级指引，**不重跑系统表脚本**）；装过产品迁移的库在**同一个事务**里、工具函数脚本之后按原样重建产品的三个覆盖，生产权限脚本之后放回它们的执行权（见下文）。之后逐个重跑 `rx_team` SQL，再全量重跑产品迁移 |
 | 平台 SQL 是旧版（`platform-outdated`）  | 早先就有的六张系统表、日志函数与工具函数都在，但缺这一版加的表（推送回执 `rx_push_receipt`、客户端编号 `rx_push_client` 等），或函数还是旧版的，或日志还没有重做过；行级安全关着、读策略没了的（误跑过系统表脚本）也算。判定依据逐条写明旧在哪里、哪里敞着 | 同「已装好」走**升级**，缺的补齐、旧的换掉、日志重做一次、客户端的权限收回，不用从空库重建，见下文「从旧版平台升级」。只重跑产品迁移（`rerunProductMigrations`）在这个起点上拒绝；安装集核对只报这一条，都写明先跑安装                                                                                                                                                                                        |
+| 有不认识的表（`unknown-application`）   | 平台对象齐全（旧版的也算），平台登记表 `rx_sync_entity` 里却有安装基线没有的实体；判定依据逐个写明。先看这一条，再看平台 SQL 是不是旧版、`rx_team` SQL 装齐没有                                                                                            | 停止并报告判定依据，库里没有任何变化。分三种情况：带应用目录装的库，给出同一个目录（`ADMIN_INSTALL_APPLICATION`，见[协作包 README](../../packages/rx-collaboration/README.md#带上应用自己的迁移)）；装着示例业务的库，不要给这个变量，带应用目录的安装不认识商城的表；手工建表又登记了日志的，把建表与登记写成一份产品迁移，照下文重新生成基线，表不要了就删表、再删掉它的登记                                |
 | `rx_team` SQL 没装齐                    | 平台对象齐全，`rx_team` SQL 只装了前几个文件或一个都没有（首次安装在平台事务结束之后、`rx_team` SQL 阶段中途中断，或阶段 A 之前装的库）；判定依据写明 `team SQL n/7` 与缺的文件                                                                            | 同「已装好」走**升级**：`rx_team` SQL 每个文件都可以重复执行，重跑全部就接着装完。只重跑产品迁移（`rerunProductMigrations`）在这个起点上拒绝                                                                                                                                                                                                                                                                  |
 | 阶段 M 之前装的库（`pre-team-members`） | `admin_private.memberships` 还是表，或还有 `admin_private.invitations`                                                                                                                                                                                     | 停止并报告判定依据，库里没有任何变化。成员与邀请不原地搬迁，**从零重建**（D-31、D-42 第 4 项）                                                                                                                                                                                                                                                                                                                |
 | 阶段 C 之前装的库（`pre-team-storage`） | 还有阶段 C 搬进 `rx_team` 的任何一张存储表：`admin_private` 的 `commits`、`commit_changes`、`refs`、`prs`、`candidates`、`reviews`、`policies`、`schemas`、`record_keys`，或 `public` 里的主干记录表                                                       | 停止并报告判定依据，库里没有任何变化。存储不原地搬迁，**从零重建**（D-31、D-42 第 4 项）。阶段 C 与 E1 装的库判定为「已装好」，但安装集核对会把阶段 E2 不再建的三个对象报成多出来的，同样从零重建                                                                                                                                                                                                             |
@@ -195,7 +196,7 @@ pnpm nx run rx-admin-template:rollback-local -- --to <发布 ID>    # 回到指�
 - **那一刻正在跑的请求**有的会报一次错，不丢东西：推送由客户端自动再推一遍；用户端的下单留在本机，下一轮再发；后台的订单操作以同一个幂等键自动重发，还是没有答复就标成结果待确认，下次推送时核对；拉取下一轮补上。等得太久的按各自的时限报超时（Supabase 默认八秒），也在下一轮补上。
 - **有人一直占着表**（没结束的事务、长查询、正在备份）：等满一分钟就停下来，报 `other sessions kept using the tables for a whole minute, nothing was changed`，库里什么都没改。让那个会话结束，再跑一次安装。
 - **平台事务结束之后**，`rx_team` SQL 与产品迁移逐个文件执行，每个文件一个短事务，平常的发布也是这样。有人在用的库上，某个文件可能被数据库当成死锁退掉：安装只把那一个再执行一遍，输出里有一行 `<文件名>: deadlock with other sessions`。连着十遍都这样才报 `deadlock detected` 停下来：前面的都已生效，再跑一次安装就接着装完。
-- **停下来等人看**：旧日志里有表里对不上的内容（例如设备推过表里没有的列），或者有登记了日志的表没分区、又不是登录账号都能读，安装就停下来逐条列出，整个事务回滚，库里没有任何变化。模板自己的表都由产品迁移建、都有分区，一般碰不到；自己加过表的部署先看这一条。看过之后，只在下一次运行里设 `ADMIN_INSTALL_CHANGE_LOG_FILL='public.items."giftNote",public.items.size'`（把旧日志里的值填回这几列，名字照报错里印的抄，逗号隔开；整段用单引号包，列名上的双引号才留得住）与 `ADMIN_INSTALL_CHANGE_LOG_CONFIRMED=on`（列出来的每一行都照数据库现在的样子就行）之一，或都设。安装不替人确认：没有分区的日志登录账号都读得到，确认之后那些表的每一行都会写进去。
+- **停下来等人看**：旧日志里有表里对不上的内容（例如设备推过表里没有的列），或者有登记了日志的表没分区、又不是登录账号都能读，安装就停下来逐条列出，整个事务回滚，库里没有任何变化。模板自己的表都由产品迁移建、都有分区，一般碰不到；自己加过表的部署先看这一条；登记了日志、安装基线里却没有的表，更早就停在判定起点那一步（见上表 `unknown-application`）。看过之后，只在下一次运行里设 `ADMIN_INSTALL_CHANGE_LOG_FILL='public.items."giftNote",public.items.size'`（把旧日志里的值填回这几列，名字照报错里印的抄，逗号隔开；整段用单引号包，列名上的双引号才留得住）与 `ADMIN_INSTALL_CHANGE_LOG_CONFIRMED=on`（列出来的每一行都照数据库现在的样子就行）之一，或都设。安装不替人确认：没有分区的日志登录账号都读得到，确认之后那些表的每一行都会写进去。
 - **换下来的旧日志**在 `public.rx_change_before_rebuild`，客户端读不到。这张表在，就是日志已经重做过：不要删它，删了下一次安装会把日志再重做一遍。推送回执 `public.rx_push_receipt` 也不要删：删了，设备再推一次以前推过的改动就认不出来，会写第二遍。
 
 产品迁移给一张表登记日志一律经 `admin_private.ensure_sync_registration(<表>, <实体>)`：没登记过就登记；登记表里的映射、分区列与表上的两个日志触发器都与预期一致时什么都不做（平台的登记函数每次调用都会改写这个实体已有日志的时间戳，每次发布全量重跑时不能直接调用它）；登记过而有偏差时迁移失败并指出是映射、分区列还是触发器。确认偏差之后由部署方显式执行 `SELECT admin_private.repair_sync_registration(<表>, <实体>)`。
@@ -209,7 +210,7 @@ cd packages/rx-collaboration
 ADMIN_UPDATE_INSTALL_BASELINE=1 pnpm exec vitest run --config vitest.integration.config.mts src/server/install.integration.spec.ts
 ```
 
-评审时逐行看基线的差异：多出来的执行权与表权限就是新开的口子，`memberGuards` 里触发器的定义或函数摘要（含它们依靠的函数）变了就是成员命令守卫的含义变了。平台改了 04 的邀请组合触发器或它的函数时，安装在 04 的事务里按旧的基线报错；重新生成的那次运行先在一个回滚的事务里按 `rx_team` SQL 现在的样子读出平台建的触发器的定义，再安装、再写基线。
+它重写两份：协作包自己的 `install-baseline.json`，和示例业务（商城）加在上面的 `install-baseline-example.json`；安装与核对把两份合起来用。评审时逐行看基线的差异：多出来的执行权与表权限就是新开的口子，`memberGuards` 里触发器的定义或函数摘要（含它们依靠的函数）变了就是成员命令守卫的含义变了。平台改了 04 的邀请组合触发器或它的函数时，安装在 04 的事务里按旧的基线报错；重新生成的那次运行先在一个回滚的事务里按 `rx_team` SQL 现在的样子读出平台建的触发器的定义，再安装、再写基线。
 
 **误跑系统表脚本之后的恢复顺序**（平台的升级指引要求升级时不重跑它）：系统表脚本末尾对 `public` 已有的表与视图整库 `GRANT ALL`，并关掉 `rx_change`、`rx_branch`、`rx_backend` 的行级安全。`admin_*` 投影有拒写触发器（ADMIN-US-279），产品表有行级安全，Admin 自己的数据守得住；平台的这三张表在这一段没有技术上的兜底：访客与任何登录账号读得到全部分区的日志元数据，能改日志、远端身份与日志登记表。
 
@@ -513,16 +514,17 @@ pnpm nx run rx-collaboration:test-deno
      "$admin_migration_exports/first" "$admin_migration_exports/second"
    ```
 
-4. 在托管项目上复跑密钥核对（预演栈上的对应项是 ADMIN-US-270 AC#4）。从发布对应的 Git 工作树根目录执行，传入同一次 staging 发布实际上传的三端静态根目录（包含 `index.html`）与各站点的 HTTPS origin。
+4. 在托管项目上复跑密钥核对（预演栈上的对应项是 ADMIN-US-270 AC#4）。从发布对应的 Git 工作树根目录执行，传入同一次 staging 发布实际上传的三端静态根目录（包含 `index.html`）、各站点的 HTTPS origin，以及部署上去的函数目录（`build-edge` 构建之后的 `supabase/functions/admin-collaboration`，包含 `dist/collaboration.js`）。
 
    ```bash
    pnpm nx run rx-admin-template:hosted-secrets-check -- \
      --angular-artifact "$ANGULAR_ARTIFACT_DIR" --angular-origin "$ANGULAR_SITE_ORIGIN" \
      --react-artifact "$REACT_ARTIFACT_DIR" --react-origin "$REACT_SITE_ORIGIN" \
-     --vue-artifact "$VUE_ARTIFACT_DIR" --vue-origin "$VUE_SITE_ORIGIN"
+     --vue-artifact "$VUE_ARTIFACT_DIR" --vue-origin "$VUE_SITE_ORIGIN" \
+     --function-artifact "$FUNCTION_ARTIFACT_DIR"
    ```
 
-   脚本复用 `secrets-check` 规则扫描产品 Git 跟踪文件和静态产物，并匿名请求三端的 `/collaboration-api/config`。在可信发布环境中运行，脚本也会比对环境已注入的数据库连接串、口令及 service role key 的原值。`exactSecretValuesChecked` 是核对过的原值数量。成功时命中数均为 `0`，三个 `configIssue` 均为 `null`。本地预演可用回环地址复跑。
+   脚本复用 `secrets-check` 规则扫描产品根的 Git 跟踪文件、静态产物、函数产物，以及安装到数据库的团队 SQL 与产品迁移（函数与 SQL 里可以出现服务端变量名，不能有密钥的值），并匿名请求三端的 `/collaboration-api/config`。在可信发布环境中运行，脚本也会比对环境已注入的数据库连接串、口令及 service role key 的原值。`exactSecretValuesChecked` 是核对过的原值数量。成功时命中数均为 `0`，三个 `configIssue` 均为 `null`。本地预演可用回环地址复跑。
 
    在该 staging 项目的 Edge Functions 密钥管理页按名称核对 `ADMIN_DATABASE_URL` 等部署配置。对照第 2 节，确认静态托管的构建和运行环境均未配置服务端密钥。将脚本结果和密钥清单核对结果与该 staging 发布 ID 一起归档。
 

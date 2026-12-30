@@ -1,7 +1,16 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { contentVersion, packageProblems, packedManifest, unreleasedMark } from '../scripts/package-manifest.mjs';
+import {
+  contentVersion,
+  installBaselines,
+  installSql,
+  packageProblems,
+  packedManifest,
+  unreleasedAdvice,
+  unreleasedMark
+} from '../scripts/package-manifest.mjs';
+import { teamScripts } from '../src/server/install.js';
 import { platformScripts } from '../src/server/platform-sql.js';
 
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
@@ -9,10 +18,41 @@ const source = read('../package.json');
 const options = { version: '0.0.31-file.habc', platformVersion: '0.0.31' };
 const manifest = packedManifest(source, options);
 
+describe('仓库里的 package.json', () => {
+  const targets = Object.entries(source.exports as Record<string, string | Record<string, string>>).filter(
+    (item): item is [string, Record<string, string>] => typeof item[1] !== 'string'
+  );
+
+  it('每个入口照其他包的约定写：源码条件排第一、指向存在的 .ts，其余指向 build 产出的同名文件', () => {
+    expect(targets.map(([entry]) => entry)).toEqual(expect.arrayContaining(['.', './server', './testing/e2e']));
+    for (const [entry, target] of targets) {
+      expect(Object.keys(target), entry).toEqual(['@aiao/source', 'types', 'import', 'default']);
+      const file = target['@aiao/source'];
+      expect(existsSync(new URL(`../${file}`, import.meta.url)), `${entry}: ${file}`).toBe(true);
+      const built = file.replace(/^\.\/src\//, './dist/').replace(/\.ts$/, '');
+      expect(target, entry).toMatchObject({ types: `${built}.d.ts`, import: `${built}.js`, default: `${built}.js` });
+    }
+    const { import: main, types } = targets.find(([entry]) => entry === '.')![1];
+    expect(source).toMatchObject({ main, types });
+  });
+
+  it('声明启动与安装两个命令，指向 build 产出、源码里带 shebang 的入口', () => {
+    expect(source.bin).toEqual({
+      'rx-admin-collaboration': './dist/server/bootstrap.js',
+      'rx-admin-collaboration-serve': './dist/server/main.js'
+    });
+    for (const file of Object.values(source.bin as Record<string, string>)) {
+      const written = file.replace(/^\.\/dist\//, '../src/').replace(/\.js$/, '.ts');
+      expect(readFileSync(new URL(written, import.meta.url), 'utf8'), file).toMatch(/^#!\/usr\/bin\/env node\n/);
+    }
+  });
+});
+
 describe('打包后的 package.json', () => {
   it('入口全部指向编译产物与类型声明，不再指向 .ts 源码', () => {
     for (const [entry, target] of Object.entries(manifest.exports)) {
       if (typeof target === 'string') continue;
+      expect(Object.keys(target as object), entry).toEqual(['types', 'import', 'default']);
       const { types, import: module } = target as { types: string; import: string };
       expect(types, entry).toMatch(/^\.\/dist\/.*\.d\.ts$/);
       expect(module, entry).toMatch(/^\.\/dist\/.*\.js$/);
@@ -36,10 +76,7 @@ describe('打包后的 package.json', () => {
     );
     expect(Object.keys(source.exports).filter(entry => entry.startsWith('./testing')).length).toBeGreaterThan(1);
     expect(Object.keys(manifest.exports).filter(entry => entry.startsWith('./testing'))).toEqual([]);
-    expect(manifest.bin).toEqual({
-      'rx-admin-collaboration': './dist/server/bootstrap.js',
-      'rx-admin-collaboration-serve': './dist/server/main.js'
-    });
+    expect(manifest.bin).toEqual(source.bin);
   });
 
   it('@aiao/*、supabase-js 与 rxjs 是 peer，使用方不会装出两份；没有任何 workspace: 依赖', () => {
@@ -75,8 +112,7 @@ describe('包内容核对', () => {
     'README.md',
     'tailwind.css',
     'public/collaboration-sw.js',
-    'supabase/install-baseline.json',
-    'supabase/install-baseline-host.json',
+    ...installBaselines,
     'docker/sql/01-rx-system-tables.sql',
     'docker/sql/02-rx-sync-functions.sql',
     'docker/sql/04-rx-utils-functions.sql',
@@ -107,8 +143,21 @@ describe('包内容核对', () => {
     const used = [...platformScripts.first, ...platformScripts.upgrade, 'production/rx-change-log-downgrade.sql'];
     expect(problems([])).toEqual(expect.arrayContaining(used.map(script => `missing docker/sql/${script}`)));
   });
+  it('打包前要核对的 SQL 盖住安装会执行的每一份：随包的平台 SQL，和从 `@aiao/rx-plugin-team` 读的团队 SQL', () => {
+    const platform = [...platformScripts.first, ...platformScripts.upgrade, 'production/rx-change-log-downgrade.sql'];
+    const used = [
+      ...platform.map(script => `docker/sql/${script}`),
+      ...teamScripts.map(script => `packages/rx-plugin-team/${script}`)
+    ];
+    expect([...installSql].sort()).toEqual([...new Set(used)].sort());
+  });
   it('缺任何一份安装基线都报出', () => {
-    for (const file of ['supabase/install-baseline.json', 'supabase/install-baseline-host.json'])
+    expect(installBaselines).toEqual([
+      'supabase/install-baseline.json',
+      'supabase/install-baseline-example.json',
+      'supabase/install-baseline-host.json'
+    ]);
+    for (const file of installBaselines)
       expect(problems(complete.filter(name => name !== file))).toContain(`missing ${file}`);
   });
   it('混进测试、夹具或 .ts 源码时报出', () => {
@@ -144,6 +193,17 @@ describe('用了未发布的平台能力', () => {
     const mark = unreleasedMark(uses, { platformVersion: '0.0.31', allowed: true });
     expect(mark).toEqual({ platform: '0.0.31', uses: ['@aiao/rx uniqueConstraintsOf: no exported member'] });
     expect(packedManifest(source, { ...options, unreleased: mark }).aiaoUnreleased).toEqual(mark);
+  });
+  it('打包之后的提示分两种：随包的 SQL 不用另装什么，只是数据库会装上没发布的脚本；其余的要装没发布的平台包', () => {
+    const sql = 'docker/sql/01-rx-system-tables.sql: differs from the one in v0.0.31';
+    const api = '@aiao/rx uniqueConstraintsOf: no exported member';
+    const team = 'packages/rx-plugin-team/sql/01-teams.sql: differs from the one in v0.0.31';
+    const advice = (uses: string[]) => unreleasedAdvice({ platform: '0.0.31', uses });
+    expect(advice([sql])).toMatch(/included in this package[\s\S]*01-rx-system-tables/);
+    expect(advice([sql])).not.toMatch(/needs an unreleased platform build/);
+    expect(advice([api, team])).toMatch(/needs an unreleased platform build[\s\S]*uniqueConstraintsOf[\s\S]*01-teams/);
+    expect(advice([api, team])).not.toMatch(/included in this package/);
+    expect(advice([sql, api])).toMatch(/needs an unreleased platform build[\s\S]*included in this package/);
   });
   it('没有用到：带不带开关都是普通的包，没有标记', () => {
     for (const allowed of [true, false])

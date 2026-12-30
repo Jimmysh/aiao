@@ -14,15 +14,13 @@ const isPlatform = name => name.startsWith('@aiao/');
 const pick = (record, keep) => Object.fromEntries(Object.entries(record).filter(([name]) => keep(name)));
 const sortKeys = record => Object.fromEntries(Object.entries(record).sort(([a], [b]) => (a < b ? -1 : 1)));
 
-/** 源码入口（`./src/x.ts`）对应的编译产物；不是源码的入口（样式、package.json）原样保留。 */
+/** 去掉只在本仓库里用的源码条件：包里没有 `src`。样式与 package.json 这类单个文件的入口原样保留。 */
 function packedEntry(target) {
-  if (typeof target === 'string') return target;
-  const base = target.import.replace(/^\.\/src\//, './dist/').replace(/\.ts$/, '');
-  return { types: `${base}.d.ts`, import: `${base}.js`, default: `${base}.js` };
+  return typeof target === 'string' ? target : pick(target, condition => condition !== '@aiao/source');
 }
 
 /**
- * 仓库里的 package.json 换成随包交付的那一份：入口指向编译产物，`@aiao/*` 等改为 peer，仍然 `private`（只以文件安装，不发布）。
+ * 仓库里的 package.json 换成随包交付的那一份：入口只留编译产物，`@aiao/*` 等改为 peer，仍然 `private`（只以文件安装，不发布）。
  *
  * @param source 仓库里的 package.json
  * @param options `version` 是这一份包的版本，`platformVersion` 是打包时 `@aiao/*` 的版本，`unreleased` 是 `unreleasedMark()` 的结果
@@ -42,13 +40,10 @@ export function packedManifest(source, { version, platformVersion, unreleased })
     version,
     private: true,
     type: source.type,
-    main: exports['.'].import,
-    types: exports['.'].types,
+    main: source.main,
+    types: source.types,
     exports,
-    bin: {
-      'rx-admin-collaboration': './dist/server/bootstrap.js',
-      'rx-admin-collaboration-serve': './dist/server/main.js'
-    },
+    bin: source.bin,
     dependencies: sortKeys({
       ...pick(source.dependencies, name => !isPeer(name)),
       // 服务端入口的类型声明引用 pg 的类型，pg 自己不带
@@ -88,6 +83,26 @@ export function unreleasedMark(uses, { platformVersion, allowed }) {
   );
 }
 
+/**
+ * 打出带标记的包之后告诉使用方要做什么。随包的平台 SQL 已经在包里，不用另装；其余的（平台包的能力、从 `@aiao/rx-plugin-team` 读的
+ * SQL）只在没发布的平台包里有。
+ *
+ * @param mark `unreleasedMark()` 返回的标记
+ */
+export function unreleasedAdvice({ platform, uses }) {
+  const list = lines => lines.map(use => `  - ${use}`).join('\n');
+  const shipped = uses.filter(use => use.startsWith('docker/sql/'));
+  const missing = uses.filter(use => !shipped.includes(use));
+  return [
+    ...(missing.length ?
+      [`Not in @aiao/* ${platform}, so the host needs an unreleased platform build:`, list(missing)]
+    : []),
+    ...(shipped.length ?
+      [`Unreleased SQL included in this package. Installing it upgrades the database past ${platform}:`, list(shipped)]
+    : [])
+  ].join('\n');
+}
+
 const entryFiles = manifest => [
   ...Object.values(manifest.exports).flatMap(target => (typeof target === 'string' ? target : Object.values(target))),
   ...Object.values(manifest.bin)
@@ -101,9 +116,10 @@ const platformSql = [
   'production/rx-change-log-downgrade.sql',
   'production/rx-sync-access-upgrade.sql'
 ];
-/** 两种安装方式各自的核对基线，相对包根。 */
+/** 核对基线，相对包根：协作包自己的、示例业务加在它上面的，与宿主模式的。 */
 export const installBaselines = Object.freeze([
   'supabase/install-baseline.json',
+  'supabase/install-baseline-example.json',
   'supabase/install-baseline-host.json'
 ]);
 const unexpected = /(\.(spec|test|testing|bench)\.|-fixture\.|\.golden\.json$|^src\/|(^|\/)node_modules\/)/;
@@ -134,6 +150,21 @@ export function packageProblems(manifest, files, migrations) {
 
 /** 随包复制的平台 SQL，相对 `docker/sql`。 */
 export const packedPlatformSql = Object.freeze(platformSql);
+/** 安装时从 `@aiao/rx-plugin-team` 读的团队 SQL，与 `src/server/install.ts` 的 `teamScripts` 相同；不随包复制，使用方装的是 npm 上的那一份。 */
+const teamSql = [
+  'sql/01-teams.sql',
+  'sql/02-members-scopes.sql',
+  'sql/03-invitations.sql',
+  'sql/04-members.sql',
+  'sql/05-realtime.sql',
+  'sql/06-commits.sql',
+  'sql/07-pulls.sql'
+];
+/** 安装数据库会执行、内容要与声明的平台版本一致的 SQL，相对仓库根。 */
+export const installSql = Object.freeze([
+  ...platformSql.map(name => `docker/sql/${name}`),
+  ...teamSql.map(name => `packages/rx-plugin-team/${name}`)
+]);
 
 /**
  * 按内容得到的版本号：使用方的锁文件记着文件的完整性，同名同版本换内容会让安装失败，所以内容变了版本就变。
