@@ -5,9 +5,11 @@
     "production": [
       "default",
       "!{projectRoot}/requirements/**/*.md",
+      "!{projectRoot}/requirements/external/**/*",
       "!{projectRoot}/scripts/boundary/**/*",
       "!{projectRoot}/scripts/check-boundary*.mjs",
-      "!{projectRoot}/scripts/requirements-evidence*"
+      "!{projectRoot}/scripts/mirror-rx-platform-stories*",
+      "!{projectRoot}/scripts/requirements-*"
     ]
   },
   "projectType": "library",
@@ -26,20 +28,35 @@
       "cache": false,
       "options": {
         "cwd": "rx-admin-template",
-        "command": "node --test scripts/check-requirements.spec.mjs"
+        "command": "node --test scripts/check-requirements.spec.mjs scripts/requirements-consistency.spec.mjs scripts/mirror-rx-platform-stories.spec.mjs"
       }
     },
     "ac-continuity-check": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": [
+        {
+          "projects": ["rx-collaboration"],
+          "target": "build"
+        }
+      ],
       "options": {
         "cwd": "rx-admin-template",
         "command": "node scripts/check-ac-continuity.mjs"
+      },
+      "metadata": {
+        "description": "ADMIN-US-269: every AC of the delivered legacy stories keeps a destination and working evidence in requirements/ac-continuity.md. Cases and Nx targets of platform packages are looked up in the list the collaboration package ships (./testing/cases.json), never in this repository's packages/; in this repository rx-collaboration:build generates that list from source"
       }
     },
     "ac-continuity-test": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": [
+        {
+          "projects": ["rx-collaboration"],
+          "target": "build"
+        }
+      ],
       "options": {
         "cwd": "rx-admin-template",
         "command": "node --test scripts/check-ac-continuity.spec.mjs"
@@ -58,7 +75,7 @@
       "cache": false,
       "dependsOn": [
         {
-          "projects": ["rx", "rx-adapter-supabase", "rx-model", "rx-plugin-working-tree"],
+          "projects": ["rx-collaboration"],
           "target": "build"
         }
       ],
@@ -75,7 +92,7 @@
       "cache": false,
       "dependsOn": [
         {
-          "projects": ["rx", "rx-adapter-supabase", "rx-model", "rx-plugin-working-tree"],
+          "projects": ["rx-collaboration"],
           "target": "build"
         }
       ],
@@ -92,7 +109,7 @@
       "cache": false,
       "dependsOn": [
         {
-          "projects": ["rx", "rx-adapter-supabase", "rx-model", "rx-plugin-working-tree"],
+          "projects": ["rx-collaboration"],
           "target": "build"
         }
       ],
@@ -187,7 +204,13 @@
         "cwd": "rx-admin-template",
         "command": "node deploy/scripts/deploy-local.mjs"
       },
-      "dependsOn": ["local-up"]
+      "dependsOn": [
+        "local-up",
+        {
+          "projects": ["rx-collaboration"],
+          "target": "build"
+        }
+      ]
     },
     "rollback-local": {
       "executor": "nx:run-commands",
@@ -213,6 +236,12 @@
     "migration-check": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": [
+        {
+          "projects": ["rx-collaboration"],
+          "target": "build"
+        }
+      ],
       "options": {
         "cwd": "rx-admin-template",
         "command": "node deploy/scripts/migration-check.mjs"
@@ -221,11 +250,23 @@
     "migration-schema-check": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": [
+        {
+          "projects": ["rx-collaboration"],
+          "target": "build"
+        }
+      ],
       "options": { "command": "node rx-admin-template/deploy/scripts/migration-schema-check.mjs" }
     },
     "failure-drill": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": [
+        {
+          "projects": ["rx-collaboration"],
+          "target": "build"
+        }
+      ],
       "options": {
         "cwd": "rx-admin-template",
         "command": "node deploy/scripts/failure-drill.mjs"
@@ -234,6 +275,12 @@
     "env-check": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": [
+        {
+          "projects": ["rx-collaboration"],
+          "target": "build"
+        }
+      ],
       "options": {
         "cwd": "rx-admin-template",
         "command": "node deploy/scripts/env-check.mjs"
@@ -242,6 +289,12 @@
     "hosted-secrets-check": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": [
+        {
+          "projects": ["rx-collaboration"],
+          "target": "build"
+        }
+      ],
       "options": { "command": "node rx-admin-template/deploy/scripts/hosted-secrets-check.mjs" }
     },
     "monitor-drill": {
@@ -254,7 +307,7 @@
       "dependsOn": [
         {
           "projects": ["rx-collaboration"],
-          "target": "build-server"
+          "target": "build"
         }
       ]
     },
@@ -268,7 +321,7 @@
       "dependsOn": [
         {
           "projects": ["rx-collaboration"],
-          "target": "build-server"
+          "target": "build"
         }
       ]
     },
@@ -282,7 +335,7 @@
       "dependsOn": [
         {
           "projects": ["rx-collaboration"],
-          "target": "build-server"
+          "target": "build"
         }
       ]
     },
@@ -311,7 +364,7 @@
       "dependsOn": [
         {
           "projects": ["rx-collaboration"],
-          "target": "build-server"
+          "target": "build"
         }
       ],
       "options": {
@@ -340,7 +393,7 @@
         "dev-ports",
         {
           "projects": ["rx-collaboration"],
-          "target": "build-server"
+          "target": "build"
         }
       ],
       "options": {
@@ -423,7 +476,7 @@
       "dependsOn": [
         {
           "projects": ["rx-collaboration"],
-          "target": "build-server"
+          "target": "build"
         },
         {
           "projects": ["supabase-dev"],
@@ -439,6 +492,7 @@
         "{workspaceRoot}/rx-admin-template/apps/**/*",
         "{workspaceRoot}/rx-admin-template/packages/**/*",
         "{workspaceRoot}/packages/rx-collaboration/**/*",
+        "{workspaceRoot}/packages/error-reporting/src/**/*",
         "{workspaceRoot}/packages/rx-admin/src/bootstrap.ts"
       ],
       "dependsOn": [

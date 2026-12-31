@@ -30,13 +30,15 @@ export const deploymentsFile = path.join(stateRoot, 'deployments.jsonl');
 export const stackFile = path.join(stateRoot, 'stack.json');
 /** compose 项目名：容器、网络与卷都以它为前缀。 */
 export const composeProject = 'admin-template-local';
-/** 协作包，以及包里的 Edge Function 目录与迁移目录。 */
+/** 协作包的源码目录，以及里面的 Edge Function 目录。迁移与团队 SQL 的目录问协作包的 `./server` 入口，见 `stack.mjs` 的 `installedSql()`。 */
 export const collaborationRoot = path.join(workspaceRoot, 'packages', 'rx-collaboration');
 export const functionSource = path.join(collaborationRoot, 'supabase', 'functions', 'admin-collaboration');
+/**
+ * 商城的应用目录：商品目录、订单与购物车的迁移、安装基线（安装与核对时交给协作包，见它的 README「带上应用自己的迁移」）与回滚说明，另有全栈用例
+ * 的夹具。库里装着商城，所以每次安装、核对都要给出它，漏给会在动库之前被拒绝。
+ */
+export const shopRoot = path.join(collaborationRoot, 'shop');
 export const schemaFile = path.join(productRoot, 'schema', 'collaboration-schema.json');
-export const migrationsRoot = path.join(collaborationRoot, 'supabase', 'migrations');
-/** 团队 SQL 的根目录（ADMIN-US-290 阶段 A）：`@aiao/rx-plugin-team` 的包根，安装清单按它的 `sql/` 装 01～07。 */
-export const teamSqlRoot = path.join(workspaceRoot, 'packages', 'rx-plugin-team');
 /** 三端的构建产物目录（Nx 目标 `build` 的输出）。 */
 export const webBuilds = {
   react: path.join(productRoot, 'apps', 'react', 'dist'),
