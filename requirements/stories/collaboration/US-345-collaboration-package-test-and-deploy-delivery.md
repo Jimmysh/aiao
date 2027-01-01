@@ -53,7 +53,7 @@ tags: [collaboration, packaging, testing, deploy]
 
 验收证据（复验命令都是 `pnpm nx run rx-collaboration:pack-consumer`，CI 的 extras job 跑它；规则的反例另有单测）：
 
-- AC#1：加载成功见 `packages/rx-collaboration/tests/built-output.spec.ts`「普通 Node 按包名加载脚本与 Playwright 用的入口」（`pnpm nx test rx-collaboration`，CI 的 test job 跑它）。用源码见 `rx-admin-template/scripts/dev/services.spec.mjs`「Angular 的每种构建都用协作包的源码」「React、Vue 的开发服务器、正式构建与用例构建都用协作包的源码」与「三端的单测都用协作包的源码」三条（`pnpm nx run rx-admin-template:dev-test`）。Playwright 用例取的是 `dist`，README「[装进别的仓库](../../../packages/rx-collaboration/README.md#装进别的仓库)」写明了哪边用哪一份。标准原来写的是 e2e 也用源码，改定见拆分计划的 [K9](../../../rx-admin-template/requirements/plans/standalone-repository-tasks.md#产品负责人的决策)。
+- AC#1：加载成功见 `packages/rx-collaboration/tests/built-output.spec.ts`「普通 Node 按包名加载脚本与 Playwright 用的入口」（`pnpm nx test rx-collaboration`，CI 的 test job 跑它）。用源码见 `rx-admin-template/scripts/dev/collaboration-source.spec.mjs`「Angular 的每种构建都用协作包的源码」「React、Vue 的开发服务器、正式构建与用例构建都用协作包的源码」与「三端的单测都用协作包的源码」三条（`pnpm nx run rx-admin-template:dev-test`）。Playwright 用例取的是 `dist`，README「[装进别的仓库](../../../packages/rx-collaboration/README.md#装进别的仓库)」写明了哪边用哪一份。标准原来写的是 e2e 也用源码，改定见拆分计划的 [K9](../../../rx-admin-template/requirements/plans/standalone-repository-tasks.md#产品负责人的决策)。
 - AC#2：`scripts/audit/collaboration-consumer.mjs` 打一个包，装进仓库外的两个空项目。装了可选 peer 的那个，`./testing` 在 vitest 里载入并使用，另外三个在普通 Node 里载入；没装的那个，正式入口逐个载入并打包，每个命令都能起动。应用为别的事装着别的版本的 TypeScript、Playwright 与 happy-dom 时，严格核对 peer 也不冲突。
 - AC#3：`packages/rx-collaboration/tests/package-manifest.spec.ts` 的「测试助手与夹具只能从 ./testing* 入口走到」。反例有隔着正式文件引用、命令按需载入、引用测试入口自己、只在类型声明里引用、读夹具文件、地址不以点开头、按包名引用，每条都报出入口与经过的文件。
 - AC#4：同一个脚本核对应用的产物里没有测试助手；在每份测试助手里各加一个没用过的类名，应用的 Tailwind 生成的样式一个字节都不变。
@@ -110,7 +110,7 @@ tags: [collaboration, packaging, testing, deploy]
 
 - `packages/rx-collaboration/package.json`、`project.json`、`tsconfig.package.json`、`scripts/package-manifest.mjs`、`scripts/package-references.mjs`、`scripts/pack.mjs`
 - `scripts/audit/collaboration-consumer.mjs`
-- `packages/rx-collaboration/src/server/install-window.integration.spec.ts`、`rx-admin-template/packages/orders/src/shop-recovery.integration.spec.ts`、`rx-admin-template/deploy/scripts/migration-check.mjs`、`rx-admin-template/scripts/dev/services.spec.mjs`
+- `packages/rx-collaboration/src/server/install-window.integration.spec.ts`、`rx-admin-template/packages/orders/src/shop-recovery.integration.spec.ts`、`rx-admin-template/deploy/scripts/migration-check.mjs`、`rx-admin-template/scripts/dev/collaboration-source.spec.mjs`
 - `packages/rx-collaboration/src/server/package-files.ts`、`packages/rx-collaboration/supabase/functions/admin-collaboration/`
 - `packages/rx-collaboration/scripts/`：`build-edge.mjs`、`e2e.mjs`、`e2e-own-stack.mjs`、`browser-server.mjs`、`e2e-fixtures.mjs`、`stack-directory.mjs`、`edge-runtime/`
 - `packages/rx-collaboration/src/server.testing.ts`、`apps/rx-collaboration-e2e/`、`rx-admin-template/apps/fullstack-e2e/`
