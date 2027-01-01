@@ -6,7 +6,7 @@ license: MIT
 
 # AiaoRX 组合指南
 
-事实摘要：`b917dddf62b5deadd8c0eefd2859bc686fccb9bbc0f2b3bb082f42e838958d5b`。由事实源、manifest、插件源码与已验证样例生成，仅列 v0.0.33 已发布包。
+事实摘要：`77cb0e077564212854bdaa6f452346926348f0dba13e7f1b96e8fdcc558b310e`。由事实源、manifest、插件源码与已验证样例生成，仅列 v0.0.33 已发布包。
 
 ## 何时使用
 
