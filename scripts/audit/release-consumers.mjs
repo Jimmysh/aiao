@@ -19,7 +19,10 @@
  *    npm 与 pnpm 都必须以清晰的 peer 冲突错误退出，而不是静默装成两份。
  * 5. **A1 样例源**：在消费端用 registry 的 TypeScript 编译 `scripts/examples/ai-local/main.ts` 并执行，
  *    跑通 `use → adapter → connect → CRUD → disconnect` 后正常退出。
- * 6. **测试工具版本归使用方**：带 `/testing` 入口的包与别的版本的 vitest 在严格 peer 下装得上，
+ * 6. **只从 registry 就装得齐**：npm 一律加上 npm 12 默认的 `--allow-remote=none --allow-git=none`，CI 上的 npm 11 才会同样
+ *    拒绝网址与 git 依赖；pnpm 12 默认就拒绝。`engine` 组合装的是自带 wa-sqlite 引擎文件的两个适配器，解包后的 tgz 另外
+ *    过一遍 `wa-sqlite-bundle.mjs`。
+ * 7. **测试工具版本归使用方**：带 `/testing` 入口的包与别的版本的 vitest 在严格 peer 下装得上，
  *    消费者里只有一份 vitest，各套件在那一份上收集、执行通过（`scripts/examples/testing-entries/`）。
  *
  * 组合差异集中在 {@link COMBOS} 一张表里；打包根按 `nx.json` 的 `release.projects`
@@ -46,9 +49,13 @@ import {
   run,
   writePnpmWorkspace
 } from './lib/release-tarballs.mjs';
+import { auditWaSqliteBundle, BUNDLED_FILES } from './wa-sqlite-bundle.mjs';
 
 const workspaceRoot = process.cwd();
 const workspacePackageJson = JSON.parse(await readFile(path.join(workspaceRoot, 'package.json'), 'utf8'));
+
+/** npm 12 的默认值；npm 11 默认放行，不写就验不出来。 */
+const NPM_REGISTRY_ONLY = ['--allow-remote=none', '--allow-git=none'];
 
 /**
  * 用到 vitest 的发布包与它们的依赖闭包，外加一个能在 Node 里跑 SQLite 套件的后端（`rx-adapter-electron` 的
@@ -103,6 +110,18 @@ const COMBOS = [
     registryDependencies: { rxjs: '^7.8.2' }
   },
   {
+    id: 'engine',
+    directories: [
+      'utils',
+      'rx',
+      'rx-adapter-sqlite-core',
+      'rx-adapter-encrypted',
+      'rx-adapter-wa-sqlite',
+      'rx-adapter-miniprogram'
+    ],
+    registryDependencies: { rxjs: '^7.8.2' }
+  },
+  {
     id: 'bindings',
     directories: [
       'utils',
@@ -110,10 +129,39 @@ const COMBOS = [
       'rx-adapter-sqlite-core',
       'rx-adapter-encrypted',
       'rx-client-generator',
-      'rx-plugin-graph',
       'rx-angular',
       'rx-react',
       'rx-vue'
+    ],
+    // 框架绑定不许强制安装任何插件（图插件曾是它们的必需 peer）：装完要确认它没有被带进来
+    absent: ['@aiao/rx-plugin-graph'],
+    registryDependencies: {
+      rxjs: '^7.8.2',
+      react: '^19.3.0',
+      'react-dom': '^19.3.0',
+      vue: '^3.5.43',
+      '@angular/core': '22.3.3',
+      '@angular/common': '22.3.3',
+      '@angular/platform-browser': '22.3.3',
+      '@angular/compiler': '22.3.3',
+      ngxtension: '^7.0.1'
+    }
+  },
+  {
+    id: 'graph-bindings',
+    directories: [
+      'utils',
+      'rx',
+      'rx-adapter-sqlite-core',
+      'rx-adapter-encrypted',
+      'rx-client-generator',
+      'rx-angular',
+      'rx-react',
+      'rx-vue',
+      'rx-plugin-graph',
+      'rx-plugin-graph-angular',
+      'rx-plugin-graph-react',
+      'rx-plugin-graph-vue'
     ],
     registryDependencies: {
       rxjs: '^7.8.2',
@@ -183,7 +231,6 @@ const COMBOS = [
       'rx-adapter-sqlite-core',
       'rx-adapter-encrypted',
       'rx-client-generator',
-      'rx-plugin-graph',
       'rx-plugin-history',
       'rx-i18n',
       'rx-i18n-angular',
@@ -344,6 +391,7 @@ const auditPackedManifest = async (tgzPath, versions, destination) => {
     const mainTypes = typeof mainEntry === 'object' ? mainEntry.types : manifest.types;
     assert.ok(mainTypes && mainTypes.endsWith('.d.ts'), `${label}: 主入口缺少 .d.ts 类型声明`);
     assert.ok(existsSync(path.join(root, mainTypes)), `${label}: 主入口类型文件 ${mainTypes} 不在 tgz 里`);
+    if (BUNDLED_FILES.has(manifest.name)) assert.deepEqual(auditWaSqliteBundle(root), [], label);
   } finally {
     await rm(work, { force: true, recursive: true });
   }
@@ -457,7 +505,8 @@ const writeTsconfig = async (root, files, resolution = 'NodeNext') => {
  * 并导出各自的布局组件与外壳提供入口；`admin-testing` 入口导入 `@aiao/rx-admin/testing`，守护方式同 `board-testing`。
  * 模型组合（US-403）四个入口分别从核心与三框架绑定的 `/headless` 导出六个控制器工厂 / 绑定，不导入任何根入口。
  * @param {string} root 消费者根目录
- * @param {'core' | 'board' | 'admin' | 'model'} kind 组合种类
+ * 图绑定组合三端导出同名的三个图 hook。
+ * @param {'core' | 'graph' | 'board' | 'admin' | 'model'} kind 组合种类
  */
 const writeBindingEntries = async (root, kind) => {
   const entriesByKind = {
@@ -469,6 +518,10 @@ const writeBindingEntries = async (root, kind) => {
       ['react', "import { useAiaoRx } from '@aiao/rx-react';\nvoid useAiaoRx;\n"],
       ['vue', "import { provideAiaoRx, useAiaoRx } from '@aiao/rx-vue';\nvoid provideAiaoRx;\nvoid useAiaoRx;\n"]
     ],
+    graph: ['angular', 'react', 'vue'].map(framework => [
+      `graph-${framework}`,
+      `${framework === 'angular' ? "import '@angular/compiler';\n" : ''}export { useCountNeighbors, useGraphNeighbors, useGraphPaths } from '@aiao/rx-plugin-graph-${framework}';\n`
+    ]),
     board: [
       [
         'angular',
@@ -588,7 +641,7 @@ const auditConsumer = async (combo, manager, packed, bumped) => {
     };
     await writeFile(path.join(root, 'package.json'), JSON.stringify(manifest, null, 2));
     if (manager === 'pnpm') await writePnpmWorkspace(root, overrides);
-    const result = await install(manager, root);
+    const result = await install(manager, root, manager === 'npm' ? NPM_REGISTRY_ONLY : []);
     if (combo.expectInstallFailure) {
       assert.ok(result.failed, `${combo.id}/${manager}: 核心版本不兼容必须安装失败，却成功了`);
       assert.match(
@@ -610,6 +663,13 @@ const auditConsumer = async (combo, manager, packed, bumped) => {
       return;
     }
     assert.ok(!result.failed, `${combo.id}/${manager}: 安装失败\n${result.output}`);
+    // npm 会自动补装必需的 peer，所以「没装进来」就等于「没有要求它」；pnpm 严格 peer 下缺了会直接安装失败。
+    for (const name of combo.absent ?? []) {
+      assert.ok(
+        !existsSync(path.join(root, 'node_modules', name)),
+        `${combo.id}/${manager}: 没有声明 ${name}，它却被装了进来`
+      );
+    }
 
     const packageNames = combo.directories.map(directory => `@aiao/${directory}`).sort();
     await writeProbe(root, packageNames, combo.headlessOnly);
@@ -617,6 +677,7 @@ const auditConsumer = async (combo, manager, packed, bumped) => {
     const tscPath = path.join(workspaceRoot, 'node_modules/typescript/bin/tsc');
     const kind = {
       bindings: 'core',
+      'graph-bindings': 'graph',
       'board-bindings': 'board',
       'admin-shell': 'admin',
       'model-headless': 'model'
